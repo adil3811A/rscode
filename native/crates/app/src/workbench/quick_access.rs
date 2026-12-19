@@ -611,6 +611,12 @@ pub fn is_views_picker(value: &str) -> bool {
     Provider::for_value(value) == Provider::Views
 }
 
+/// editor.contribution.ts `editorPickerContextKey`, `inEditorsPicker`: the context key of the editor quick access
+/// providers (`edt `, `edt mru `, `edt active `).
+pub fn is_editors_picker(value: &str) -> bool {
+    matches!(Provider::for_value(value), Provider::Editors(_))
+}
+
 /// `adjustValueSelection`: the caret at the end when the value is kept, else everything after the prefix selected.
 fn adjust_value_selection(input: &mut QuickInput, provider: Provider, preserve_value: bool) {
     let end = input.input_box.value.chars().count();

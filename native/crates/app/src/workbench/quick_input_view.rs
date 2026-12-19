@@ -296,6 +296,11 @@ impl Workbench {
         {
             context.insert("inViewsPicker".into(), true.into());
         }
+        if let Some(Owner::QuickAccess(_)) = self.quick_inputs.owner(input.id)
+            && super::quick_access::is_editors_picker(&input.input_box.value)
+        {
+            context.insert("inEditorsPicker".into(), true.into());
+        }
         if !self.quick_inputs.focus.is_focused(window) {
             return;
         }
@@ -333,6 +338,9 @@ impl Workbench {
             ("workbench.action.quickOpenNavigatePreviousInFilePicker", Focus::Previous),
             ("workbench.action.quickOpenNavigateNextInViewPicker", Focus::Next),
             ("workbench.action.quickOpenNavigatePreviousInViewPicker", Focus::Previous),
+            // editor.contribution.ts `quickAccessNavigateNextInEditorPickerId` and its previous: Ctrl+Tab held.
+            ("workbench.action.quickOpenNavigateNextInEditorPicker", Focus::Next),
+            ("workbench.action.quickOpenNavigatePreviousInEditorPicker", Focus::Previous),
         ];
         for (id, focus) in focus_commands {
             self.commands.register(id, move |workbench, _, window, cx| {

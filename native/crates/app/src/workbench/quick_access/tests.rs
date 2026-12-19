@@ -446,3 +446,90 @@ fn command_palette_lists_the_extensions_commands_gated_on_the_gallery(cx: &mut T
     assert_eq!(workbench.read_with(cx, labels), ["Extensions: Show Featured Extensions"]);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// editorActions.ts `QuickAccessPreviousRecentlyUsedEditorInGroupAction` and `QuickAccessLeastRecentlyUsedEditorInGroupAction`:
+/// Ctrl+Tab opens the active group's editors by recency in quick navigate mode, the second one active; Tab again, with
+/// Ctrl held, moves on (`quickOpenNavigateNextInEditorPicker`), and releasing Ctrl opens the active pick. Ctrl+Shift+Tab
+/// activates the last one (`ItemActivation.LAST`).
+#[gpui::test]
+fn ctrl_tab_quick_navigates_the_active_group_s_editors_by_recency(cx: &mut TestAppContext) {
+    let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
+    let themes = scan_extension(&app_root.join("extensions/theme-defaults"), true).unwrap();
+    let theme = load_theme(&[themes], "Dark Modern").unwrap();
+    let dir = std::env::temp_dir().join(format!("code-gpui-ctrl-tab-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let files = ["a.txt", "b.txt", "c.txt"].map(|name| dir.join(name));
+    for file in &files {
+        std::fs::write(file, "text\n").unwrap();
+    }
+    let (workbench, cx) = cx.add_window_view(|window, cx| {
+        let mut workbench = Workbench::new(theme, app_root.clone(), None, Languages::new(&[]), crate::default_settings(), HostSync::new(std::sync::mpsc::channel().0), cx);
+        workbench.load_keybindings(crate::keybindings::default_keybindings(&[]), dir.join("keybindings.json"));
+        for file in &files {
+            workbench.open_file(file.clone(), true, window, cx);
+        }
+        workbench
+    });
+    cx.run_until_parked();
+    let active_pick = |cx: &mut gpui::VisualTestContext| {
+        workbench.read_with(cx, |workbench, _| {
+            let input = workbench.quick_inputs.current()?;
+            let handle = *input.active_handles().first()?;
+            input.rows.iter().find(|row| row.item.handle == handle).map(|row| row.item.label.clone())
+        })
+    };
+    let active_editor = |cx: &mut gpui::VisualTestContext| workbench.read_with(cx, |workbench, _| workbench.editors.active_tab().map(|editor| editor.document().path.clone()));
+    let picker_open = |cx: &mut gpui::VisualTestContext| workbench.read_with(cx, |workbench, _| workbench.quick_inputs.current().is_some());
+    assert_eq!(active_editor(cx).as_deref(), Some(files[2].as_path()));
+
+    cx.simulate_modifiers_change(gpui::Modifiers::control());
+    cx.simulate_keystrokes("ctrl-tab");
+    assert_eq!(workbench.read_with(cx, labels), ["c.txt", "b.txt", "a.txt"], "the active group's editors, most recently used first");
+    assert_eq!(active_pick(cx).as_deref(), Some("b.txt"), "quick navigate activates the second pick");
+    cx.simulate_keystrokes("ctrl-tab");
+    assert_eq!(active_pick(cx).as_deref(), Some("a.txt"), "Tab with Ctrl held moves to the next pick");
+    cx.simulate_modifiers_change(gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(!picker_open(cx), "releasing Ctrl accepts the pick");
+    assert_eq!(active_editor(cx).as_deref(), Some(files[0].as_path()));
+
+    let control_shift = gpui::Modifiers { control: true, shift: true, ..gpui::Modifiers::default() };
+    cx.simulate_modifiers_change(control_shift);
+    cx.simulate_keystrokes("ctrl-shift-tab");
+    assert_eq!(workbench.read_with(cx, labels), ["a.txt", "c.txt", "b.txt"]);
+    assert_eq!(active_pick(cx).as_deref(), Some("b.txt"), "Ctrl+Shift+Tab activates the least recently used pick");
+    cx.simulate_modifiers_change(gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(!picker_open(cx));
+    assert_eq!(active_editor(cx).as_deref(), Some(files[1].as_path()));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The `InGroup` actions' precondition, `!activeEditorGroupEmpty`: with no editor open the command does nothing, and
+/// every quick navigate editor command is registered (it showed "command not found" before).
+#[gpui::test]
+fn the_quick_navigate_editor_commands_are_registered(cx: &mut TestAppContext) {
+    let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
+    let themes = scan_extension(&app_root.join("extensions/theme-defaults"), true).unwrap();
+    let theme = load_theme(&[themes], "Dark Modern").unwrap();
+    let dir = std::env::temp_dir().join(format!("code-gpui-quick-navigate-commands-{}", std::process::id()));
+    let (workbench, cx) = cx.add_window_view(|_, cx| {
+        let mut workbench = Workbench::new(theme, app_root.clone(), None, Languages::new(&[]), crate::default_settings(), HostSync::new(std::sync::mpsc::channel().0), cx);
+        workbench.load_keybindings(crate::keybindings::default_keybindings(&[]), dir.join("keybindings.json"));
+        workbench
+    });
+    cx.run_until_parked();
+    for id in [
+        "workbench.action.quickOpenPreviousRecentlyUsedEditor",
+        "workbench.action.quickOpenLeastRecentlyUsedEditor",
+        "workbench.action.quickOpenPreviousRecentlyUsedEditorInGroup",
+        "workbench.action.quickOpenLeastRecentlyUsedEditorInGroup",
+        "workbench.action.quickOpenNavigateNextInEditorPicker",
+        "workbench.action.quickOpenNavigatePreviousInEditorPicker",
+    ] {
+        assert!(workbench.read_with(cx, |workbench, _| workbench.commands.get(id).is_some()), "{id} is registered");
+    }
+    workbench.update_in(cx, |workbench, window, cx| drop(workbench.execute_command("workbench.action.quickOpenPreviousRecentlyUsedEditorInGroup", Vec::new(), window, cx)));
+    cx.run_until_parked();
+    assert!(workbench.read_with(cx, |workbench, _| workbench.quick_inputs.current().is_none()), "an empty group shows no picker");
+}

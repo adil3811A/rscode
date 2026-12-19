@@ -7,7 +7,7 @@ use super::Workbench;
 use super::quick_access::Accept;
 use crate::commands::Outcome;
 use crate::fuzzy_scorer::{self, FuzzyScorerCache, ScorerItem};
-use crate::quick_input::{Button, Entry, Item};
+use crate::quick_input::{Button, Entry, Item, ItemActivation};
 
 /// `AllEditorsByAppearanceQuickAccess.PREFIX`.
 pub const ALL_PREFIX: &str = "edt ";
@@ -36,6 +36,31 @@ impl Workbench {
             self.commands.register(id, move |workbench, _, window, cx| {
                 workbench.leave_panel_group();
                 workbench.show_quick_access(prefix, false, false, window, cx);
+                Outcome::done()
+            });
+        }
+        // editorActions.ts `AbstractQuickAccessEditorAction`: the picker opens in quick navigate mode with the
+        // command's own keybindings, so releasing their modifier opens the active pick. With no item activation
+        // given, quickAccess.ts activates the second item ("quick nav is always second").
+        let quick_navigate = [
+            ("workbench.action.quickOpenPreviousRecentlyUsedEditor", MRU_PREFIX, ItemActivation::Second, false),
+            ("workbench.action.quickOpenLeastRecentlyUsedEditor", MRU_PREFIX, ItemActivation::Second, false),
+            ("workbench.action.quickOpenPreviousRecentlyUsedEditorInGroup", ACTIVE_GROUP_PREFIX, ItemActivation::Second, true),
+            ("workbench.action.quickOpenLeastRecentlyUsedEditorInGroup", ACTIVE_GROUP_PREFIX, ItemActivation::Last, true),
+        ];
+        for (id, prefix, item_activation, in_group) in quick_navigate {
+            self.commands.register(id, move |workbench, _, window, cx| {
+                // The `InGroup` actions' precondition: `ActiveEditorGroupEmptyContext.toNegated()`.
+                if in_group && workbench.editors.group_tabs(workbench.editor_group_id()).0.is_empty() {
+                    return Outcome::done();
+                }
+                workbench.leave_panel_group();
+                workbench.show_quick_access_activating(prefix, false, false, item_activation, window, cx);
+                let keys = workbench.keybindings.resolver.lookup_keybindings(id).into_iter().filter(|item| item.keybinding.len() == 1).map(|item| item.keybinding[0].clone()).collect();
+                if let Some(input) = workbench.quick_inputs.current_mut() {
+                    input.quick_navigate = keys;
+                    input.held_modifiers = window.modifiers();
+                }
                 Outcome::done()
             });
         }
